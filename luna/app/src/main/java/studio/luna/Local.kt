@@ -11,6 +11,8 @@ import java.net.URL
 import java.security.MessageDigest
 import java.util.zip.*
 import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 fun interface TokenSink { fun piece(bytes: ByteArray) }
 object Engine {
@@ -60,12 +62,18 @@ enum class Pack(val suffix:String,val mb:Int,val sha:String) {
     val filename get()="qwen2.5-0.5b-instruct-"+suffix+".gguf"
 }
 class Models(val context:Context) {
+    companion object { private val installMutex = Mutex() }
     val file=File(context.filesDir,"companion.gguf")
     val partial=File(context.filesDir,"companion.part")
     fun memory() = ActivityManager.MemoryInfo().also { context.getSystemService(ActivityManager::class.java).getMemoryInfo(it) }
     fun compact() = memory().let { it.totalMem<5_500_000_000L || it.availMem<1_700_000_000L }
     suspend fun install(pack:Pack,src: (() -> InputStream)?=null,progress:(Int)->Unit) = withContext(Dispatchers.IO) {
-        require(context.filesDir.usableSpace>pack.mb*1_000_000L+40_000_000L) { "Free more storage before installing." }
+        installMutex.withLock {
+        // A killed process can leave a partial download; it is never a verified model.
+        check(!partial.exists() || partial.delete()) { "Cannot remove the interrupted download. Clear app cache and retry." }
+        val required=pack.mb*1_000_000L+40_000_000L
+        val available=context.filesDir.usableSpace
+        require(available>=required) { "Free at least "+((required-available+999_999)/1_000_000)+" MB more storage before installing." }
         val digest=MessageDigest.getInstance("SHA-256")
         var http:HttpURLConnection?=null
         try {
@@ -76,7 +84,8 @@ class Models(val context:Context) {
                 check(connection.responseCode==200) { "Model release unavailable. Import the verified GGUF from your files." }
                 connection.inputStream
             }
-            input.use { source -> partial.outputStream().buffered().use { out ->
+            input.use { source -> FileOutputStream(partial).use { raw ->
+                val out=raw.buffered()
                 val bytes=ByteArray(65536);var total=0L;var last=-1
                 while(true) {
                     ensureActive();val n=source.read(bytes);if(n<0) break
@@ -85,10 +94,12 @@ class Models(val context:Context) {
                     val percent=(total*100/(pack.mb*1_000_000L)).toInt().coerceAtMost(99)
                     if(percent!=last) { progress(percent);last=percent }
                 }
+                out.flush();raw.fd.sync()
             } }
             val hash=digest.digest().joinToString("") { "%02x".format(it) }
             check(hash==pack.sha) { "Checksum mismatch. Select the official "+pack.filename }
             ensureActive();android.system.Os.rename(partial.path,file.path);progress(100)
         } finally {http?.disconnect();partial.delete()}
+        }
     }
 }
