@@ -202,6 +202,13 @@ class MainActivity:ComponentActivity() {
                             Text(if(models.file.exists())"Installed · "+models.file.length()/1_000_000+" MB" else "Choose a separate model download.")
                             Choice("Model size",pack.name,Pack.entries.map{it.name}){if(!busy)pack=Pack.valueOf(it)}
                             Text(pack.mb.toString()+" MB · Apache 2.0 · Qwen2.5 0.5B Instruct")
+                            val requiredMb=pack.mb+40
+                            val freeMb=remember(revision, page, pack, notice) { filesDir.usableSpace/1_000_000L }
+                            Text("Free phone storage: "+freeMb+" MB")
+                            Text("Free space needed: "+requiredMb+" MB (model + installation space).")
+                            if(models.file.exists()) Text("Your current model stays installed until the replacement is verified.")
+                            if(freeMb<requiredMb) Text("Free at least "+(requiredMb-freeMb)+" MB more before installing.",color=scheme.error)
+                            TextButton(enabled=!busy,onClick={revision++}){Text("Refresh storage")}
                             Button(enabled=!busy,onClick={install()}){Text("Download from GitHub")}
                             OutlinedButton(enabled=!busy,onClick={picker.launch(arrayOf("*/*"))}){Text("Import verified GGUF")}
                             if(busy) TextButton(onClick={halt()}){Text("Cancel")}
