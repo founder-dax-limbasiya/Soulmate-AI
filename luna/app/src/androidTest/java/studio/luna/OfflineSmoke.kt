@@ -9,6 +9,7 @@ import java.io.File
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
+import kotlinx.coroutines.runBlocking
 
 @RunWith(AndroidJUnit4::class)
 class OfflineSmoke {
@@ -27,6 +28,22 @@ class OfflineSmoke {
         val journal=Journal(ctx)
         try {assertTrue(journal.read("role='assistant'",1).first().text.isNotBlank())}
         finally {journal.close()}
+    }
+    @Test fun interruptedOrInvalidModelKeepsInstalledCopy() {
+        val ctx=InstrumentationRegistry.getInstrumentation().targetContext
+        val models=Models(ctx)
+        val originalSize=models.file.length()
+        assertEquals(428730208L,originalSize)
+        val originalHeader=models.file.inputStream().use { it.readNBytes(64) }
+        models.partial.writeText("stale download")
+        val failure=runCatching {
+            runBlocking { models.install(Pack.Compact, { "not a GGUF".byteInputStream() }) {} }
+        }.exceptionOrNull()
+        assertTrue("Invalid import should fail verification: "+failure,
+            failure is IllegalStateException && failure.message.orEmpty().contains("Checksum mismatch"))
+        assertFalse("Partial file must be cleaned up",models.partial.exists())
+        assertEquals(originalSize,models.file.length())
+        assertArrayEquals(originalHeader,models.file.inputStream().use { it.readNBytes(64) })
     }
     @Test fun localGenerationAfterNetworkDisconnect() {
         val ctx = InstrumentationRegistry.getInstrumentation().targetContext
