@@ -47,8 +47,12 @@ jobs:
           if ! gh release view "$tag" >/dev/null 2>&1; then
             apk=$(find luna/app/build/outputs/apk/release -name '*.apk' -print -quit)
             signer="$ANDROID_HOME/build-tools/35.0.0/apksigner"
-            "$signer" sign --ks "$HOME/.android/debug.keystore" --ks-key-alias androiddebugkey --ks-pass pass:android --key-pass pass:android --out "$RUNNER_TEMP/Luna-preview.apk" "$apk"
-            "$signer" verify "$RUNNER_TEMP/Luna-preview.apk"
+            # Use an explicit disposable key; hosted runners need not have a debug keystore.
+            preview_key="$RUNNER_TEMP/luna-preview.jks"
+            keytool -genkeypair -noprompt -keystore "$preview_key" -storetype JKS -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 3650 -dname "CN=Luna Preview,O=Luna,C=US"
+            "$signer" sign --ks "$preview_key" --ks-key-alias androiddebugkey --ks-pass pass:android --key-pass pass:android --out "$RUNNER_TEMP/Luna-preview.apk" "$apk"
+            "$signer" verify --verbose --print-certs "$RUNNER_TEMP/Luna-preview.apk"
+            "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -P 16 -v 4 "$RUNNER_TEMP/Luna-preview.apk"
             test "$(stat -c%s "$RUNNER_TEMP/Luna-preview.apk")" -lt 30000000
-            gh release create "$tag" --target "$GITHUB_SHA" --prerelease --title "Luna Android test build" --notes "Minified ARM64 test APK signed with a disposable test key. Models download separately. Unsigned release APK and AAB are in the matching workflow artifacts." "$RUNNER_TEMP/Luna-preview.apk"
+            gh release create "$tag" --target "$GITHUB_SHA" --prerelease --title "Luna Android test build" --notes "Minified ARM64 test APK signed with a disposable test key. Preview updates may require uninstalling the old app (which deletes local data). Models download separately. Unsigned release APK and AAB are in the matching workflow artifacts." "$RUNNER_TEMP/Luna-preview.apk"
           fi
