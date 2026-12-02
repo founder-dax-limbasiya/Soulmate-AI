@@ -44,6 +44,30 @@ class OfflineSmoke {
         assertFalse("Partial file must be cleaned up",models.partial.exists())
         assertEquals(originalSize,models.file.length())
         assertArrayEquals(originalHeader,models.file.inputStream().use { it.readNBytes(64) })
+        val interrupted=runCatching {
+            runBlocking {
+                models.install(Pack.Compact, {
+                    object : java.io.InputStream() {
+                        private var calls=0
+                        override fun read():Int {
+                            if(calls++<16) return 1
+                            throw java.io.IOException("Simulated interrupted stream")
+                        }
+                        override fun read(buffer:ByteArray,offset:Int,length:Int):Int {
+                            if(calls++==0) {
+                                buffer[offset]=1
+                                return 1
+                            }
+                            throw java.io.IOException("Simulated interrupted stream")
+                        }
+                    }
+                }) {}
+            }
+        }.exceptionOrNull()
+        assertTrue("Interrupted import should fail",interrupted is java.io.IOException)
+        assertFalse(models.partial.exists())
+        assertEquals(originalSize,models.file.length())
+        assertArrayEquals(originalHeader,models.file.inputStream().use { it.readNBytes(64) })
     }
     @Test fun localGenerationAfterNetworkDisconnect() {
         val ctx = InstrumentationRegistry.getInstrumentation().targetContext
