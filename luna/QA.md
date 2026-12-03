@@ -7,13 +7,19 @@ Status: **NO-GO for production** until the signed release and physical-device te
 Baseline commit `3ed95583ab779302c81ae5257cd078dd9b03c43f`:
 - [Native Android run #7](https://github.com/founder-dax-limbasiya/Soulmate-AI/actions/runs/46133596109): debug APK, release APK (5,210,689 bytes), AAB, no bundled model weights, artifact upload passed. Preview publishing failed because the runner had no debug keystore.
 - [Offline smoke run #4](https://github.com/founder-dax-limbasiya/Soulmate-AI/actions/runs/46133596126): compact model SHA-256, offline emulator chat, native inference and local Gujarati memory round-trip/deletion passed.
-- Signing fix `31bfa955a32a4be5e7086d3ca42c0e96ebe7bc77` generates a disposable test keystore and verifies APK signature and ZIP alignment. A successful post-fix run has not yet been verified.
+- Signing fix `31bfa955a32a4be5e7086d3ca42c0e96ebe7bc77` generates a disposable test keystore and verifies APK signature and ZIP alignment. Post-fix build verified below.
+
+Verified candidate `7de6568d53a91dbd7e4d4a7c51c131de14e7232a` (December 2, 2026):
+- [Native run #15](https://github.com/founder-dax-limbasiya/Soulmate-AI/actions/runs/46946616080): APK (5,210,689 bytes unsigned), AAB, payload checks, signing verification, 16 KB ZIP alignment and preview release publication passed.
+- [Offline run #7](https://github.com/founder-dax-limbasiya/Soulmate-AI/actions/runs/46946616024): passed updated smoke suite.
+- [Web regression run #2](https://github.com/founder-dax-limbasiya/Soulmate-AI/actions/runs/46946561765): passed.
+- [Published ARM64 preview release](https://github.com/founder-dax-limbasiya/Soulmate-AI/releases/tag/luna-android-preview-7de6568d): test signing only; physical-device and production release gates remain open.
 
 ## Obtain a test build
 
-1. Sign in to GitHub and open [the baseline Android build artifact](https://github.com/founder-dax-limbasiya/Soulmate-AI/actions/runs/46133596109/artifacts/15257994629).
-2. Extract the ZIP and install `apk/debug/app-debug.apk` on an ARM64 Android 9+ test device. Do not install the unsigned release APK or AAB.
-3. For the minified preview, open [GitHub Actions](https://github.com/founder-dax-limbasiya/Soulmate-AI/actions), select Luna native Android and check for a successful run from the updated branch. If absent, use Run workflow on `luna-compose-offline` if GitHub exposes that workflow. The preview release is not a production-signed build.
+1. Open the [verified preview release](https://github.com/founder-dax-limbasiya/Soulmate-AI/releases/tag/luna-android-preview-7de6568d) and download `Luna-preview.apk`.
+2. Install on an ARM64 Android 9+ test phone. Android may require permission to install from the download source; restore that permission afterward.
+3. Choose Compact in Settings and download the verified model. Then disable all network access and test Chat. The preview is not a production-signed build. The [updated build artifact](https://github.com/founder-dax-limbasiya/Soulmate-AI/actions/runs/46946616080/artifacts/15642922777) also contains a debug APK and unsigned release artifacts.
 4. Different disposable signing keys may prevent upgrades. Use a spare device or export/record test data before uninstalling; uninstall deletes local models and conversations.
 
 ## Physical device checks (all pending)
@@ -35,7 +41,7 @@ Record device, Android version, available RAM/storage, APK SHA-256, build commit
 
 ## Final distribution gates
 
-- [ ] Successful updated native Android workflow and verified preview signature.
+- [x] Successful updated native Android workflow and verified preview signature for candidate 7de6568d.
 - [ ] Verify both ZIP and native ELF 16 KB alignment; package alignment alone is insufficient.
 - [ ] Permanent application ID and version code; securely managed publisher upload key (never in Git).
 - [ ] Signed release AAB and physical-device release test.
