@@ -1,6 +1,9 @@
 package studio.luna
 
 import android.content.Intent
+import android.view.WindowManager
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
 import androidx.test.uiautomator.*
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -19,12 +22,44 @@ class OfflineSmoke {
         val device=UiDevice.getInstance(instrumentation)
         ctx.startActivity(Intent(ctx,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         fun button(text:String) = requireNotNull(device.wait(Until.findObject(By.text(text)),15000)) { "Missing control: "+text }
+        fun snapshot(label:String) {
+            val target=File(ctx.filesDir,"ui-review/$label.png")
+            check(target.parentFile?.mkdirs()==true || target.parentFile?.isDirectory==true)
+            val activity=java.util.concurrent.atomic.AtomicReference<MainActivity>()
+            instrumentation.runOnMainSync {
+                val resumed=ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
+                activity.set(resumed.filterIsInstance<MainActivity>().first())
+                activity.get().window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            }
+            try {
+                instrumentation.waitForIdleSync()
+                device.waitForIdle()
+                assertTrue("Could not capture $label",device.takeScreenshot(target))
+            } finally {
+                instrumentation.runOnMainSync { activity.get().window.addFlags(WindowManager.LayoutParams.FLAG_SECURE) }
+            }
+        }
+        button("I am 18 or older")
+        snapshot("01-onboarding")
         button("I am 18 or older").click()
+        button("Companion profile")
+        snapshot("02-companion")
+        button("Memories").click()
+        button("Saved memories")
+        snapshot("03-memories")
+        button("Settings").click()
+        button("Offline model")
+        button("Download from GitHub")
+        snapshot("04-settings")
         button("Chat").click()
         val editor=requireNotNull(device.wait(Until.findObject(By.clazz("android.widget.EditText")),10000))
+        snapshot("05-empty-chat")
+        editor.click()
         editor.text="Hello! Name a flower."
+        snapshot("06-composer")
         button("Send").click()
         assertTrue("A generated assistant bubble should offer read-aloud",device.wait(Until.hasObject(By.text("Listen")),180000))
+        snapshot("07-reply")
         val journal=Journal(ctx)
         try {assertTrue(journal.read("role='assistant'",1).first().text.isNotBlank())}
         finally {journal.close()}

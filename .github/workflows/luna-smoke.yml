@@ -1,7 +1,7 @@
 name: Luna offline Android smoke test
 on:
   push:
-    branches: [luna-compose-offline, luna-offline-speed-test]
+    branches: [luna-compose-offline, luna-offline-speed-test, luna-unslop-ui]
     paths: ['luna/app/**', '.github/workflows/luna-smoke.yml']
   workflow_dispatch:
 permissions:
@@ -21,7 +21,12 @@ jobs:
           packages: platform-tools
       - run: sdkmanager "platforms;android-36" "build-tools;35.0.0" "ndk;28.2.13676358" "cmake;3.22.1"
       - working-directory: luna
-        run: ./gradlew -PtestAbi=x86_64 :app:assembleDebug :app:assembleDebugAndroidTest
+        run: |
+          if [ "$GITHUB_REF_NAME" = "luna-unslop-ui" ]; then
+            ./gradlew -PtestAbi=x86_64 -PuiPreview=true :app:assembleDebug :app:assembleDebugAndroidTest
+          else
+            ./gradlew -PtestAbi=x86_64 :app:assembleDebug :app:assembleDebugAndroidTest
+          fi
       - name: Fetch and verify the GitHub model
         run: |
           curl -fL --retry 3 -o /tmp/model.gguf https://github.com/founder-dax-limbasiya/Soulmate-AI/releases/download/luna-models-v1/qwen2.5-0.5b-instruct-q4_0.gguf
@@ -34,3 +39,9 @@ jobs:
           arch: x86_64
           ram-size: 3072M
           script: bash luna/gradle/offline-smoke.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: luna-ui-emulator
+          path: luna/ui-review/*.png
+          if-no-files-found: warn

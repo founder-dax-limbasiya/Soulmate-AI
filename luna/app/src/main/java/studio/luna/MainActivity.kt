@@ -18,9 +18,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
-import androidx.compose.ui.graphics.*
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
+import androidx.core.view.WindowCompat
 import androidx.compose.ui.unit.*
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.*
@@ -170,53 +168,73 @@ class MainActivity:ComponentActivity() {
             if(uri!=null)runTask {withContext(Dispatchers.IO){savePortrait(this@MainActivity,uri)};portraitRevision++}
         }
         val picker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri-> if(uri!=null)install{contentResolver.openInputStream(uri) ?: error("Cannot open file.")}}
-        val scheme=if(dark) darkColorScheme(primary=Color(0xFFE5AFD2),background=Color(0xFF15131E),surface=Color(0xFF201B2A)) else lightColorScheme(primary=Color(0xFF854669),background=Color(0xFFFFF6FB))
-        MaterialTheme(colorScheme=scheme){Surface(modifier=Modifier.fillMaxSize(),color=scheme.background){
-            if(!adult){Column(Modifier.safeDrawingPadding().padding(24.dp),verticalArrangement=Arrangement.Center){
-                Image(painterResource(R.drawable.evening),"Illustrated adult AI companion",Modifier.fillMaxWidth().height(180.dp),contentScale=ContentScale.Crop)
-                Text("Welcome to Luna",style=MaterialTheme.typography.headlineLarge)
-                Text("A fictional AI companion for adults. Responses can be mistaken. Your conversations stay on this phone.")
-                Button(onClick={adult=true;prefs.edit().putBoolean("adult",true).apply()}){Text("I am 18 or older")}
-                TextButton(onClick={finish()}){Text("Leave")}
-            };return@Surface}
-            Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(horizontal=16.dp)){
-                Text(avatar+"  "+name,Modifier.fillMaxWidth().background(Brush.horizontalGradient(listOf(scheme.primaryContainer,scheme.tertiaryContainer)),RoundedCornerShape(16.dp)).padding(14.dp),style=MaterialTheme.typography.headlineSmall,color=scheme.onPrimaryContainer)
-                Text("Artificial intelligence · Private on this device",style=MaterialTheme.typography.labelMedium)
-                Row(Modifier.horizontalScroll(rememberScrollState())){listOf("Chat","Companion","Memories","Settings").forEach { tab ->
-                    FilterChip(selected=page==tab,onClick={page=tab},label={Text(tab)},modifier=Modifier.padding(end=4.dp))
-                }}
-                if(notice.isNotBlank())Text(notice,Modifier.padding(vertical=4.dp),color=scheme.primary)
+        val scheme=lunaColors(dark)
+        val modelReady=remember(revision){models.file.exists()}
+        SideEffect {
+            WindowCompat.getInsetsController(window, window.decorView).apply {
+                isAppearanceLightStatusBars = !dark
+                isAppearanceLightNavigationBars = !dark
+            }
+        }
+        MaterialTheme(colorScheme=scheme, typography=LunaTypography, shapes=LunaShapes){
+            Surface(modifier=Modifier.fillMaxSize(),color=scheme.background){
+            if(!adult){
+                LunaAgeCheck(
+                    proceed={adult=true;prefs.edit().putBoolean("adult",true).apply()},
+                    leave={finish()}
+                )
+                return@Surface
+            }
+            Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()){
+                LunaHeader(name=name, avatar=avatar, modelReady=modelReady, page=page, onPick={page=it})
+                if(notice.isNotBlank()) {
+                    Text(notice,Modifier.fillMaxWidth().padding(start=20.dp,end=20.dp,top=8.dp),
+                        style=MaterialTheme.typography.bodySmall,color=scheme.onSurfaceVariant)
+                }
                 if(page=="Chat"){
                     val chats=remember(revision){journal.read("role IN ('user','assistant')")}
                     val scroll=rememberLazyListState()
-                    LaunchedEffect(chats.size,fragment){if(chats.isNotEmpty()) scroll.scrollToItem(chats.size-1+if(generating)1 else 0)}
-                    LazyColumn(Modifier.weight(1f).fillMaxWidth(),state=scroll,verticalArrangement=Arrangement.spacedBy(8.dp)){
-                        if(chats.isEmpty()) item{Text(if(models.file.exists())"Start a conversation." else "Choose a model in Settings to begin.")}
-                        items(chats,key={it.id}){m ->
-                            Column(Modifier.fillMaxWidth(),horizontalAlignment=if(m.role=="user") Alignment.End else Alignment.Start){
-                                Surface(shape=RoundedCornerShape(16.dp),color=if(m.role=="user")scheme.primaryContainer else scheme.surfaceVariant){
-                                    Text(m.text,Modifier.padding(12.dp))
-                                }
-                                if(m.role=="assistant") Row{
-                                    TextButton(onClick={if(!voice.say(m.text,tag))notice="Install an offline voice for this language."}){Text("Listen")}
-                                    TextButton(onClick={report=true}){Text("Report")}
-                                }
-                            }
+                    LaunchedEffect(chats.size, generating, fragment){
+                        val last=chats.lastIndex + if(generating) 1 else 0
+                        if(last>=0 && chats.isNotEmpty()) scroll.scrollToItem(last)
+                    }
+                    LazyColumn(
+                        Modifier.weight(1f).fillMaxWidth(),state=scroll,
+                        contentPadding=PaddingValues(horizontal=20.dp,vertical=20.dp),
+                        verticalArrangement=Arrangement.spacedBy(12.dp)
+                    ){
+                        if(chats.isEmpty()) item{
+                            LunaChatIntro(name=name, modelReady=modelReady, openSettings={page="Settings"})
                         }
-                        if(generating)item{Text(fragment.ifEmpty{"Thinking…"},Modifier.padding(12.dp))}
+                        items(chats,key={it.id}){m ->
+                            val fromUser=m.role=="user"
+                            LunaMessage(text=m.text,fromUser=fromUser,
+                                showActions=!fromUser,
+                                onListen={if(!voice.say(m.text,tag))notice="Install an offline voice for this language."},
+                                onReport={report=true})
+                        }
+                        if(generating)item{
+                            LunaMessage(text=fragment.ifEmpty{"Thinking…"},fromUser=false)
+                        }
                     }
-                    OutlinedTextField(input,{input=it.take(1200)},label={Text("Message "+name)},modifier=Modifier.fillMaxWidth(),maxLines=4)
-                    Row { TextButton(onClick={mic.launch(Manifest.permission.RECORD_AUDIO)},enabled=!busy){Text("Dictate")}
-                        if(busy)Button(onClick={halt()}){Text("Stop")} else Button(enabled=input.isNotBlank()&&models.file.exists(),onClick={val message=input.trim();input="";send(message,name,tone,language,style)}){Text("Send")}
-                    }
-                }else Column(Modifier.verticalScroll(rememberScrollState()).fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                    LunaComposer(
+                        input=input,onInput={input=it.take(1200)},name=name,busy=busy,modelReady=modelReady,
+                        dictate={mic.launch(Manifest.permission.RECORD_AUDIO)},stop={halt()},
+                        send={val message=input.trim();input="";send(message,name,tone,language,style)}
+                    )
+                }else Column(
+                    Modifier.weight(1f).verticalScroll(rememberScrollState()).fillMaxWidth().padding(horizontal=20.dp),
+                    verticalArrangement=Arrangement.spacedBy(8.dp)
+                ){
+                    Spacer(Modifier.height(12.dp))
                     when(page){
                         "Companion"->{
+                            LunaSection("Companion profile")
                             Portrait(portraitFile,portraitRevision)
                             TextButton(enabled=!busy,onClick={portraitPicker.launch(arrayOf("image/*"))}){Text("Choose portrait from phone")}
                             if(portraitFile.exists())TextButton(enabled=!busy,onClick={portraitFile.delete();portraitRevision++}){Text("Restore default portrait")}
                             OutlinedTextField(name,{name=it.take(32);pref("name",name)},label={Text("Companion name")})
-                            Choice("Avatar",avatar,listOf("☾","🌸","🪻","🌙","🦋")){avatar=it;pref("avatar",it)}
+                            Choice("Avatar",avatar,LunaAvatarNames.keys.toList(),display={LunaAvatarNames[it].orEmpty()}){avatar=it;pref("avatar",it)}
                             Choice("Personality",tone,listOf("Caring","Playful","Romantic","Funny","Supportive")){tone=it;pref("tone",it)}
                             Choice("Language",language,listOf("English","Gujarati","Hindi","Hinglish")){language=it;pref("language",it)}
                             Choice("Conversation style",style,listOf("Conversational","Concise","Reflective")){style=it;pref("style",it)}
@@ -224,42 +242,63 @@ class MainActivity:ComponentActivity() {
                         }
                         "Memories"->{
                             val memories=remember(revision){journal.read("role='memory'",100)}
-                            Text("Shared moments",style=MaterialTheme.typography.headlineMedium)
-                            Text(memories.size.toString()+" saved memories · "+journal.count("assistant")+" replies in recent history")
+                            LunaSection("Saved memories")
+                            if(memories.isEmpty()) Text("Save something you’d like $name to remember.",
+                                color=scheme.onSurfaceVariant,style=MaterialTheme.typography.bodyMedium)
+                            else Text(if(memories.size==1) "1 saved note" else "${memories.size} saved notes",
+                                color=scheme.onSurfaceVariant,style=MaterialTheme.typography.bodySmall)
                             OutlinedTextField(note,{note=it.take(240)},label={Text("Birthday, interest or important moment")})
                             Button(enabled=note.isNotBlank()&&!busy,onClick={journal.add("memory",note.trim());note="";revision++}){Text("Remember this")}
-                            memories.asReversed().forEach{Text("✧  "+it.text)}
-                            journal.read("role='summary'",1).forEach{Text("Earlier conversation · "+it.text)}
+                            memories.asReversed().forEach {
+                                HorizontalDivider(color=scheme.outlineVariant)
+                                Text(it.text,Modifier.padding(vertical=8.dp),style=MaterialTheme.typography.bodyLarge)
+                            }
+                            journal.read("role='summary'",1).forEach{
+                                HorizontalDivider(color=scheme.outlineVariant)
+                                Text("Earlier conversation",style=MaterialTheme.typography.labelLarge)
+                                Text(it.text,color=scheme.onSurfaceVariant)
+                            }
                             TextButton(enabled=!busy,onClick={confirm="Reset memories"}){Text("Reset memories")}
                         }
                         "Settings"->{
-                            Text("Local model",style=MaterialTheme.typography.headlineMedium)
-                            Text(if(models.file.exists())"Installed · "+models.file.length()/1_000_000+" MB" else "Choose a separate model download.")
+                            LunaSection("Offline model")
+                            Text(if(modelReady) "Installed · "+models.file.length()/1_000_000+" MB" else "No model installed",
+                                style=MaterialTheme.typography.bodyMedium,color=scheme.onSurfaceVariant)
                             Choice("Model size",pack.name,Pack.entries.map{it.name}){if(!busy)pack=Pack.valueOf(it)}
-                            Text(pack.mb.toString()+" MB · Apache 2.0 · Qwen2.5 0.5B Instruct")
+                            Text("Qwen2.5 0.5B · "+pack.mb+" MB · Apache 2.0",
+                                style=MaterialTheme.typography.bodySmall,color=scheme.onSurfaceVariant)
                             val requiredMb=pack.mb+40
                             val freeMb=remember(revision, page, pack, notice) { filesDir.usableSpace/1_000_000L }
-                            Text("Free phone storage: "+freeMb+" MB")
-                            Text("Free space needed: "+requiredMb+" MB (model + installation space).")
+                            LunaDetail("Available space","$freeMb MB")
+                            LunaDetail("Space needed","$requiredMb MB")
                             if(models.file.exists()) Text("Your current model stays installed until the replacement is verified.")
                             if(freeMb<requiredMb) Text("Free at least "+(requiredMb-freeMb)+" MB more before installing.",color=scheme.error)
                             TextButton(enabled=!busy,onClick={revision++}){Text("Refresh storage")}
-                            Button(enabled=!busy,onClick={install()}){Text("Download from GitHub")}
+                            Button(enabled=!busy,onClick={install()},shape=LunaShapes.medium){Text("Download from GitHub")}
                             OutlinedButton(enabled=!busy,onClick={picker.launch(arrayOf("*/*"))}){Text("Import verified GGUF")}
                             if(busy) TextButton(onClick={halt()}){Text("Cancel")}
-                            TextButton(enabled=!busy,onClick={confirm="Delete model"}){Text("Delete model")}
-                            Row(verticalAlignment=Alignment.CenterVertically){Text("Dark appearance  ");Switch(dark,{dark=it;prefs.edit().putBoolean("dark",it).apply()})}
-                            Row(verticalAlignment=Alignment.CenterVertically){Text("Platonic conversation  ");Switch(platonic,{platonic=it;prefs.edit().putBoolean("platonic",it).apply()})}
+                            TextButton(enabled=!busy && modelReady,onClick={confirm="Delete model"}){Text("Delete model")}
+                            LunaSection("Preferences", divider=true)
+                            LunaSwitch("Dark appearance",dark){dark=it;prefs.edit().putBoolean("dark",it).apply()}
+                            LunaSwitch("Platonic conversation",platonic){platonic=it;prefs.edit().putBoolean("platonic",it).apply()}
+                            LunaSection("Reminders", divider=true)
                             TextButton(onClick={if(Build.VERSION.SDK_INT>=33)reminders.launch(Manifest.permission.POST_NOTIFICATIONS) else {Reminder.schedule(this@MainActivity,true);notice="One reminder scheduled for tomorrow."}}){Text("Remind me tomorrow")}
                             TextButton(onClick={Reminder.schedule(this@MainActivity,false);notice="Reminder cancelled."}){Text("Cancel reminder")}
+                            LunaSection("Data on this phone", divider=true)
                             TextButton(enabled=!busy,onClick={cacheDir.listFiles()?.forEach{it.deleteRecursively()};models.partial.delete();notice="Cache cleared."}){Text("Clear cache")}
                             TextButton(enabled=!busy,onClick={confirm="Delete conversation"}){Text("Delete conversation")}
-                            Text("Luna is an adult fictional AI. Model downloads use your data. Reports send only the category you select.")
+                            Text("Model downloads use internet data. Reports send only the category you choose.",
+                                style=MaterialTheme.typography.bodySmall,color=scheme.onSurfaceVariant)
                         }
                     }
+                    Spacer(Modifier.height(16.dp))
                 }
             }
-            if(confirm.isNotEmpty())AlertDialog(onDismissRequest={confirm=""},title={Text(confirm+"?")},text={Text("This action is permanent.")},confirmButton={TextButton(onClick={
+            if(confirm.isNotEmpty())AlertDialog(onDismissRequest={confirm=""},title={Text(confirm+"?")},text={Text(when(confirm){
+                "Delete model"->"You’ll need to download or import a model to chat again. Your messages stay on this phone."
+                "Reset memories"->"Saved notes and conversation summaries will be removed. Your messages stay."
+                else->"This deletes your messages and conversation summaries from this phone."
+            })},confirmButton={TextButton(onClick={
                 when(confirm){"Delete model"->{releaseWarmModel();models.file.delete()};"Reset memories"->journal.erase("role IN ('memory','summary')");"Delete conversation"->journal.erase("role IN ('user','assistant','summary')")}
                 notice=confirm+" completed.";confirm="";revision++
             }){Text("Confirm")}},dismissButton={TextButton(onClick={confirm=""}){Text("Cancel")}})
@@ -271,8 +310,4 @@ class MainActivity:ComponentActivity() {
                 }}){Text(reason)}}}},confirmButton={TextButton(onClick={report=false}){Text("Close")}})
         }}
     }
-}
-@Composable private fun Choice(label:String,value:String,values:List<String>,onPick:(String)->Unit){
-    Text(label,style=MaterialTheme.typography.labelLarge)
-    Row(Modifier.horizontalScroll(rememberScrollState())){values.forEach{v->FilterChip(selected=v==value,onClick={onPick(v)},modifier=Modifier.padding(end=5.dp),label={Text(v)})}}
 }
