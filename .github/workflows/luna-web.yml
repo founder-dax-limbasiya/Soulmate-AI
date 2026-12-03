@@ -1,0 +1,30 @@
+name: Luna web regression tests
+on:
+  push:
+    branches: [luna-compose-offline, main]
+    paths:
+      - 'luna/web/**'
+      - 'luna/tests/**'
+      - '.github/workflows/luna-web.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'luna/web/**'
+      - 'luna/tests/**'
+      - '.github/workflows/luna-web.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  browser-storage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check preview script syntax
+        run: node --check luna/web/app.js
+      - name: Test storage failure and recovery
+        run: node luna/tests/browser-storage.cjs
