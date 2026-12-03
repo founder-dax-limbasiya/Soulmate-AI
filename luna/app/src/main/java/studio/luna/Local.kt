@@ -19,7 +19,8 @@ object Engine {
     init { System.loadLibrary("luna") }
     external fun arm()
     external fun cancel()
-    external fun generate(path:String, prompt:ByteArray, window:Int, threads:Int, sink:TokenSink)
+    external fun releaseWarmModel()
+    external fun generate(path:String, prompt:ByteArray, window:Int, threads:Int, retainModel:Boolean, sink:TokenSink)
 }
 data class Entry(val id:Long,val role:String,val text:String)
 class Journal(c:Context):SQLiteOpenHelper(c,"luna.db",null,1) {

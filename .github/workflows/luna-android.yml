@@ -1,7 +1,7 @@
 name: Luna native Android
 on:
   push:
-    branches: [luna-compose-offline]
+    branches: [luna-compose-offline, luna-offline-speed-test]
     paths: ['luna/**', '.github/workflows/luna-android.yml']
   workflow_dispatch:
 permissions:
@@ -22,8 +22,17 @@ jobs:
         with:
           packages: platform-tools
       - run: sdkmanager "platforms;android-36" "build-tools;35.0.0" "ndk;28.2.13676358" "cmake;3.22.1"
+      - name: Test warm model cache lifecycle
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -pthread luna/gradle/warm-model-cache-test.cpp -o /tmp/luna-cache-test
+          timeout 20s /tmp/luna-cache-test
       - working-directory: luna
-        run: ./gradlew --no-daemon :app:assembleDebug :app:assembleRelease :app:bundleRelease
+        run: |
+          if [ "$GITHUB_REF_NAME" = "luna-offline-speed-test" ]; then
+            ./gradlew --no-daemon -PsideBySidePreview=true :app:assembleRelease
+          else
+            ./gradlew --no-daemon :app:assembleDebug :app:assembleRelease :app:bundleRelease
+          fi
       - name: Verify release payload
         run: |
           apk=$(find luna/app/build/outputs/apk/release -name '*.apk' -print -quit)
@@ -32,13 +41,33 @@ jobs:
           test "$size" -lt 30000000
           if unzip -Z1 "$apk" | grep -Ei '\.(gguf|safetensors)$'; then exit 1; fi
       - uses: actions/upload-artifact@v4
+        if: github.ref_name != 'luna-offline-speed-test'
         with:
           name: luna-android
           path: |
             luna/app/build/outputs/apk/**/*.apk
             luna/app/build/outputs/bundle/release/*.aab
 
+      - name: Sign and verify speed test APK
+        if: github.ref_name == 'luna-offline-speed-test'
+        run: |
+          set -euo pipefail
+          apk=$(find luna/app/build/outputs/apk/release -name '*.apk' -print -quit)
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          keytool -genkeypair -noprompt -keystore "$RUNNER_TEMP/speed-test.jks" -storetype JKS -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 3650 -dname "CN=Luna Speed Test"
+          "$tools/apksigner" sign --ks "$RUNNER_TEMP/speed-test.jks" --ks-key-alias androiddebugkey --ks-pass pass:android --key-pass pass:android --out "$RUNNER_TEMP/Luna-Speed-Test.apk" "$apk"
+          "$tools/apksigner" verify --verbose "$RUNNER_TEMP/Luna-Speed-Test.apk"
+          "$tools/zipalign" -c -P 16 -v 4 "$RUNNER_TEMP/Luna-Speed-Test.apk"
+          "$tools/aapt" dump badging "$RUNNER_TEMP/Luna-Speed-Test.apk" | grep -F "package: name='studio.luna.companion.speedtest'"
+          test "$(stat -c%s "$RUNNER_TEMP/Luna-Speed-Test.apk")" -lt 30000000
+      - uses: actions/upload-artifact@v4
+        if: github.ref_name == 'luna-offline-speed-test'
+        with:
+          name: Luna-Speed-Test
+          path: ${{ runner.temp }}/Luna-Speed-Test.apk
+          if-no-files-found: error
       - name: Publish installable test APK
+        if: github.ref_name != 'luna-offline-speed-test'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

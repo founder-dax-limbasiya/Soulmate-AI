@@ -75,13 +75,17 @@ class OfflineSmoke {
         assertTrue("Expected pre-verified compact model", model.length() == 428730208L)
         val question = "<|im_start|>system\nYou are a friendly AI companion. Reply briefly in English.<|im_end|>\n" +
             "<|im_start|>user\nSay hello and name a flower.<|im_end|>\n<|im_start|>assistant\n"
-        val answer = ByteArrayOutputStream()
-        Engine.arm()
-        Engine.generate(model.path, question.toByteArray(), 768, 2) { bytes ->
-            answer.write(bytes)
-            if (answer.size() >= 80) Engine.cancel()
-        }
-        assertTrue("Expected real generated text", answer.toString("UTF-8").any(Char::isLetter))
+        try {
+            repeat(2) { turn ->
+                val answer = ByteArrayOutputStream()
+                Engine.arm()
+                Engine.generate(model.path, question.toByteArray(), 768, 2, true) { bytes ->
+                    answer.write(bytes)
+                    if (answer.size() >= 80) Engine.cancel()
+                }
+                assertTrue("Expected offline text for turn "+turn, answer.toString("UTF-8").any(Char::isLetter))
+            }
+        } finally { Engine.releaseWarmModel() }
         val journal = Journal(ctx)
         try {
             journal.add("memory", "Birthday: 7 April · જન્મદિવસ")

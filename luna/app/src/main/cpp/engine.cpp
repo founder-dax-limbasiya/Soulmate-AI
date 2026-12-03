@@ -1,5 +1,7 @@
 #include <jni.h>
 #include "llama.h"
+#include "warm_model_cache.h"
+#include <sys/stat.h>
 #include <algorithm>
 #include <atomic>
 #include <mutex>
@@ -9,21 +11,47 @@
 
 static std::atomic<bool> stopped{false};
 static std::mutex session;
+struct ModelFile {
+    dev_t device;
+    ino_t inode;
+    off_t size;
+    bool operator==(const ModelFile& other) const {
+        return device == other.device && inode == other.inode && size == other.size;
+    }
+};
+static WarmModelCache<ModelFile, llama_model> warmModel;
+extern "C" JNIEXPORT void JNICALL Java_studio_luna_Engine_releaseWarmModel(JNIEnv*, jobject) {
+    warmModel.evict();
+}
 extern "C" JNIEXPORT void JNICALL Java_studio_luna_Engine_cancel(JNIEnv*, jobject) { stopped = true; }
 extern "C" JNIEXPORT void JNICALL Java_studio_luna_Engine_arm(JNIEnv*, jobject) { stopped = false; }
 static void fail(JNIEnv* e, const char* message) {
     e->ThrowNew(e->FindClass("java/lang/IllegalStateException"), message);
 }
 extern "C" JNIEXPORT void JNICALL Java_studio_luna_Engine_generate(JNIEnv* e, jobject,
-        jstring path, jbyteArray input, jint window, jint threads, jobject sink) {
+        jstring path, jbyteArray input, jint window, jint threads, jboolean retainModel, jobject sink) {
     std::lock_guard<std::mutex> lock(session);
     static std::once_flag init;
     std::call_once(init, []{ llama_backend_init(); });
-    auto p = e->GetStringUTFChars(path,nullptr);
-    auto mp = llama_model_default_params();
-    mp.progress_callback = [](float,void*) { return !stopped.load(); };
-    std::unique_ptr<llama_model,decltype(&llama_model_free)> model(llama_model_load_from_file(p,mp),llama_model_free);
-    e->ReleaseStringUTFChars(path,p);
+    if (stopped) return;
+    const char* p = e->GetStringUTFChars(path, nullptr);
+    if (!p) return;  // JNI already raised an allocation error.
+    const std::string file(p);
+    e->ReleaseStringUTFChars(path, p);
+    struct stat info{};
+    if (stat(file.c_str(), &info) != 0) {
+        warmModel.evict();
+        return fail(e, "Model file unavailable. Install a model in Settings.");
+    }
+    // The verified installer replaces the file atomically, so a replacement has a new inode.
+    auto model = warmModel.acquire({info.st_dev, info.st_ino, info.st_size}, retainModel, [&] {
+        if (stopped) return std::shared_ptr<llama_model>{};
+        auto mp = llama_model_default_params();
+        mp.progress_callback = [](float, void*) { return !stopped.load(); };
+        auto* loaded = llama_model_load_from_file(file.c_str(), mp);
+        if (!loaded) return std::shared_ptr<llama_model>{};
+        return std::shared_ptr<llama_model>(loaded, llama_model_free);
+    });
     if(stopped) return;
     if(!model) return fail(e,"Could not load model. Close other apps or install the compact model.");
     auto cp = llama_context_default_params();

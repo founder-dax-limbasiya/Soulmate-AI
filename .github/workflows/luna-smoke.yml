@@ -1,7 +1,7 @@
 name: Luna offline Android smoke test
 on:
   push:
-    branches: [luna-compose-offline]
+    branches: [luna-compose-offline, luna-offline-speed-test]
     paths: ['luna/app/**', '.github/workflows/luna-smoke.yml']
   workflow_dispatch:
 permissions:

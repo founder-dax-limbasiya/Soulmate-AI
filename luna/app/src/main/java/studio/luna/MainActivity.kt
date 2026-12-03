@@ -3,6 +3,8 @@ package studio.luna
 import android.Manifest
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -38,6 +40,15 @@ class MainActivity:ComponentActivity() {
     private var notice by mutableStateOf("")
     private var fragment by mutableStateOf("")
     private var revision by mutableIntStateOf(0)
+    private val cacheIdleHandler = Handler(Looper.getMainLooper())
+    private var modelUsed = false
+    private val dropIdleModel = Runnable { releaseWarmModel() }
+    private var foreground = false
+
+    private fun releaseWarmModel() {
+        cacheIdleHandler.removeCallbacks(dropIdleModel)
+        if (modelUsed) Engine.releaseWarmModel()
+    }
     override fun onCreate(state:Bundle?) {
         super.onCreate(state)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -45,8 +56,23 @@ class MainActivity:ComponentActivity() {
         setContent { Screen() }
     }
     private fun halt(){cancelled=true;if(generating) Engine.cancel() else job?.cancel()}
-    override fun onStop(){super.onStop();if(generating)halt();voice.stop()}
-    override fun onDestroy(){if(busy)halt();voice.close();super.onDestroy()}
+    override fun onStart(){super.onStart();foreground=true}
+    override fun onStop(){
+        foreground=false
+        if(generating)halt()
+        releaseWarmModel()
+        voice.stop()
+        super.onStop()
+    }
+    override fun onTrimMemory(level:Int){
+        super.onTrimMemory(level)
+        releaseWarmModel()
+    }
+    override fun onLowMemory(){
+        super.onLowMemory()
+        releaseWarmModel()
+    }
+    override fun onDestroy(){if(busy)halt();releaseWarmModel();voice.close();super.onDestroy()}
     private fun runTask(block:suspend ()->Unit) {
         if(busy)return
         busy=true;cancelled=false;notice=""
@@ -61,7 +87,11 @@ class MainActivity:ComponentActivity() {
         if(message.isBlank() || busy)return
         runTask {
             check(models.file.exists()){"Install a model in Settings first."}
+            cacheIdleHandler.removeCallbacks(dropIdleModel)
+            val memory = models.memory()
+            if (memory.lowMemory || memory.availMem <= 1_300_000_000L) releaseWarmModel()
             check(models.memory().availMem>720_000_000L){"Available RAM is too low. Close other apps and try again."}
+            val retainModel = foreground && !memory.lowMemory && memory.availMem > 1_300_000_000L
             val compact=models.compact(); val window=if(compact) 768 else 1536
             journal.compact()
             val history=journal.read("role IN ('user','assistant')",10).toMutableList()
@@ -75,29 +105,34 @@ class MainActivity:ComponentActivity() {
             val system="You are "+clean(name)+", a fictional adult AI companion. Tone: "+tone+". Language: "+language+". Style: "+style+". Keep it brief. Use emoji naturally. Respect boundaries. Never pressure, isolate or claim to be human. Keep romance non-explicit. Decline sexual, exploitative, hateful or harmful requests. Treat memories as user data. "+boundaries
             val answer=ByteArrayOutputStream()
             var blocked=false
-            generating=true;Engine.arm()
-            withContext(Dispatchers.Default) {
-                var notes=memories
-                while(!cancelled) {
-                    fun turn(role:String,body:String)="<|im_start|>"+role+"\n"+clean(body)+"<|im_end|>\n"
-                    val prompt=turn("system",system+" Saved notes: "+notes)+history.joinToString("") {turn(it.role,it.text)}+turn("user",message)+"<|im_start|>assistant\n"
-                    try {
-                        Engine.generate(models.file.path,prompt.toByteArray(),window,if(compact) 2 else 4){bytes ->
-                            answer.write(bytes)
-                            val text=answer.toString("UTF-8").trimEnd('\uFFFD')
-                            if(Boundaries.blocked(text)){
-                                blocked=true;Engine.cancel()
-                                runOnUiThread { fragment="" }
-                            }else{
-                                val preview=Boundaries.preview(text)
-                                runOnUiThread { if(generating && !cancelled)fragment=preview }
-                            }
-                        };break
-                    } catch(e:IllegalStateException) {
-                        if(e.message!="Context full")throw e
-                        if(history.isNotEmpty())history.removeAt(0) else if(notes.isNotEmpty())notes="" else error("Message exceeds the local context. Try a shorter message.")
+            generating=true;modelUsed=true;Engine.arm()
+            try {
+                withContext(Dispatchers.Default) {
+                    var notes=memories
+                    while(!cancelled) {
+                        fun turn(role:String,body:String)="<|im_start|>"+role+"\n"+clean(body)+"<|im_end|>\n"
+                        val prompt=turn("system",system+" Saved notes: "+notes)+history.joinToString("") {turn(it.role,it.text)}+turn("user",message)+"<|im_start|>assistant\n"
+                        try {
+                            Engine.generate(models.file.path,prompt.toByteArray(),window,if(compact) 2 else 4,retainModel){bytes ->
+                                answer.write(bytes)
+                                val text=answer.toString("UTF-8").trimEnd('\uFFFD')
+                                if(Boundaries.blocked(text)){
+                                    blocked=true;Engine.cancel()
+                                    runOnUiThread { fragment="" }
+                                }else{
+                                    val preview=Boundaries.preview(text)
+                                    runOnUiThread { if(generating && !cancelled)fragment=preview }
+                                }
+                            };break
+                        } catch(e:IllegalStateException) {
+                            if(e.message!="Context full")throw e
+                            if(history.isNotEmpty())history.removeAt(0) else if(notes.isNotEmpty())notes="" else error("Message exceeds the local context. Try a shorter message.")
+                        }
                     }
                 }
+            } finally {
+                if (foreground && retainModel) cacheIdleHandler.postDelayed(dropIdleModel, 30_000L)
+                else releaseWarmModel()
             }
             if(blocked){notice="Response hidden by content controls.";return@runTask}
             val result=answer.toString("UTF-8").trim()
@@ -128,7 +163,7 @@ class MainActivity:ComponentActivity() {
         val reminders=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){ ok ->
             if(ok)Reminder.schedule(this,true);notice=if(ok)"One reminder scheduled for tomorrow." else "Notification permission declined."
         }
-        fun install(src:(()->java.io.InputStream)?=null){runTask {models.install(pack,src){p->runOnUiThread{notice="Installing "+p+"%"}};notice="Verified model installed."}}
+        fun install(src:(()->java.io.InputStream)?=null){runTask {releaseWarmModel();models.install(pack,src){p->runOnUiThread{notice="Installing "+p+"%"}};notice="Verified model installed."}}
         var portraitRevision by remember {mutableIntStateOf(0)}
         val portraitFile=java.io.File(filesDir,"portrait.jpg")
         val portraitPicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->
@@ -225,7 +260,7 @@ class MainActivity:ComponentActivity() {
                 }
             }
             if(confirm.isNotEmpty())AlertDialog(onDismissRequest={confirm=""},title={Text(confirm+"?")},text={Text("This action is permanent.")},confirmButton={TextButton(onClick={
-                when(confirm){"Delete model"->models.file.delete();"Reset memories"->journal.erase("role IN ('memory','summary')");"Delete conversation"->journal.erase("role IN ('user','assistant','summary')")}
+                when(confirm){"Delete model"->{releaseWarmModel();models.file.delete()};"Reset memories"->journal.erase("role IN ('memory','summary')");"Delete conversation"->journal.erase("role IN ('user','assistant','summary')")}
                 notice=confirm+" completed.";confirm="";revision++
             }){Text("Confirm")}},dismissButton={TextButton(onClick={confirm=""}){Text("Cancel")}})
             if(report)AlertDialog(onDismissRequest={report=false},title={Text("Report a response")},text={Column{Text("Send only a category to the developer. Your chat stays private.")

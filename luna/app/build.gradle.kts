@@ -8,7 +8,9 @@ android {
     compileSdk = 36
     ndkVersion = "28.2.13676358"
     defaultConfig {
-        applicationId = "studio.luna.companion"
+        val sideBySidePreview = providers.gradleProperty("sideBySidePreview").orNull == "true"
+        applicationId = if (sideBySidePreview) "studio.luna.companion.speedtest" else "studio.luna.companion"
+        manifestPlaceholders["appLabel"] = if (sideBySidePreview) "Luna Speed Test" else "Luna"
         minSdk = 28
         targetSdk = 36
         versionCode = 1
