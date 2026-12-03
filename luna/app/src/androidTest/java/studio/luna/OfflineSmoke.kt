@@ -34,7 +34,19 @@ class OfflineSmoke {
             try {
                 instrumentation.waitForIdleSync()
                 device.waitForIdle()
-                assertTrue("Could not capture $label",device.takeScreenshot(target))
+                repeat(6) {
+                    android.os.SystemClock.sleep(180)
+                    if (device.takeScreenshot(target)) {
+                        val shot=android.graphics.BitmapFactory.decodeFile(target.path)
+                        if(shot!=null){
+                            val px=shot.getPixel(shot.width-40,shot.height/2)
+                            shot.recycle()
+                            // Status/nav bars may capture before the app surface loses its secure flag.
+                            if (android.graphics.Color.red(px)>10 || android.graphics.Color.green(px)>10) return
+                        }
+                    }
+                }
+                fail("Could not capture app surface for $label")
             } finally {
                 instrumentation.runOnMainSync { activity.get().window.addFlags(WindowManager.LayoutParams.FLAG_SECURE) }
             }

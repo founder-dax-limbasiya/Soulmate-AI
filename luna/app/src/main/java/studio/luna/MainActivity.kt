@@ -18,6 +18,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.core.view.WindowCompat
 import androidx.compose.ui.unit.*
 import androidx.lifecycle.lifecycleScope
@@ -170,6 +171,7 @@ class MainActivity:ComponentActivity() {
         val picker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri-> if(uri!=null)install{contentResolver.openInputStream(uri) ?: error("Cannot open file.")}}
         val scheme=lunaColors(dark)
         val modelReady=remember(revision){models.file.exists()}
+        val focusManager=LocalFocusManager.current
         SideEffect {
             WindowCompat.getInsetsController(window, window.decorView).apply {
                 isAppearanceLightStatusBars = !dark
@@ -220,7 +222,7 @@ class MainActivity:ComponentActivity() {
                     LunaComposer(
                         input=input,onInput={input=it.take(1200)},name=name,busy=busy,modelReady=modelReady,
                         dictate={mic.launch(Manifest.permission.RECORD_AUDIO)},stop={halt()},
-                        send={val message=input.trim();input="";send(message,name,tone,language,style)}
+                        send={val message=input.trim();input="";focusManager.clearFocus();send(message,name,tone,language,style)}
                     )
                 }else Column(
                     Modifier.weight(1f).verticalScroll(rememberScrollState()).fillMaxWidth().padding(horizontal=20.dp),
@@ -233,7 +235,7 @@ class MainActivity:ComponentActivity() {
                             Portrait(portraitFile,portraitRevision)
                             TextButton(enabled=!busy,onClick={portraitPicker.launch(arrayOf("image/*"))}){Text("Choose portrait from phone")}
                             if(portraitFile.exists())TextButton(enabled=!busy,onClick={portraitFile.delete();portraitRevision++}){Text("Restore default portrait")}
-                            OutlinedTextField(name,{name=it.take(32);pref("name",name)},label={Text("Companion name")})
+                            OutlinedTextField(name,{name=it.take(32);pref("name",name)},label={Text("Companion name")},modifier=Modifier.fillMaxWidth())
                             Choice("Avatar",avatar,LunaAvatarNames.keys.toList(),display={LunaAvatarNames[it].orEmpty()}){avatar=it;pref("avatar",it)}
                             Choice("Personality",tone,listOf("Caring","Playful","Romantic","Funny","Supportive")){tone=it;pref("tone",it)}
                             Choice("Language",language,listOf("English","Gujarati","Hindi","Hinglish")){language=it;pref("language",it)}
@@ -247,7 +249,7 @@ class MainActivity:ComponentActivity() {
                                 color=scheme.onSurfaceVariant,style=MaterialTheme.typography.bodyMedium)
                             else Text(if(memories.size==1) "1 saved note" else "${memories.size} saved notes",
                                 color=scheme.onSurfaceVariant,style=MaterialTheme.typography.bodySmall)
-                            OutlinedTextField(note,{note=it.take(240)},label={Text("Birthday, interest or important moment")})
+                            OutlinedTextField(note,{note=it.take(240)},label={Text("What should Luna remember?")},modifier=Modifier.fillMaxWidth())
                             Button(enabled=note.isNotBlank()&&!busy,onClick={journal.add("memory",note.trim());note="";revision++}){Text("Remember this")}
                             memories.asReversed().forEach {
                                 HorizontalDivider(color=scheme.outlineVariant)

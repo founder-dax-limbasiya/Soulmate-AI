@@ -8,6 +8,7 @@ adb shell run-as "$pkg" mkdir -p files
 adb shell -T run-as "$pkg" sh -c "'cat > files/companion.gguf'" < /tmp/model.gguf
 adb shell wm size 720x1280
 adb shell wm density 320
+adb shell settings put secure show_ime_with_hard_keyboard 1
 adb shell cmd connectivity airplane-mode enable
 adb shell svc wifi disable
 adb shell svc data disable

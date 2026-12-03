@@ -33,6 +33,10 @@ internal fun lunaColors(dark: Boolean): ColorScheme = if (dark) {
     darkColorScheme(
         primary=Color(0xFFE4B785),onPrimary=Color(0xFF2B1A0F),
         primaryContainer=Color(0xFF352B22),onPrimaryContainer=Color(0xFFF2DFCA),
+        secondary=Color(0xFFBEB3A7),onSecondary=Color(0xFF211F1D),
+        secondaryContainer=Color(0xFF352B22),onSecondaryContainer=Color(0xFFF2DFCA),
+        tertiary=Color(0xFFBEB3A7),onTertiary=Color(0xFF211F1D),
+        tertiaryContainer=Color(0xFF292623),onTertiaryContainer=Color(0xFFF2EBE3),
         background=Color(0xFF161514),onBackground=Color(0xFFF2EBE3),
         surface=Color(0xFF1C1A18),onSurface=Color(0xFFF2EBE3),
         surfaceVariant=Color(0xFF292623),onSurfaceVariant=Color(0xFFBEB3A7),
@@ -44,6 +48,10 @@ internal fun lunaColors(dark: Boolean): ColorScheme = if (dark) {
     lightColorScheme(
         primary=Color(0xFF794C2C),onPrimary=Color.White,
         primaryContainer=Color(0xFFF1E4D5),onPrimaryContainer=Color(0xFF352519),
+        secondary=Color(0xFF63584F),onSecondary=Color.White,
+        secondaryContainer=Color(0xFFF1E4D5),onSecondaryContainer=Color(0xFF352519),
+        tertiary=Color(0xFF63584F),onTertiary=Color.White,
+        tertiaryContainer=Color(0xFFEDE7E0),onTertiaryContainer=Color(0xFF25201D),
         background=Color(0xFFF8F5F0),onBackground=Color(0xFF25201D),
         surface=Color(0xFFFFFCF7),onSurface=Color(0xFF25201D),
         surfaceVariant=Color(0xFFEDE7E0),onSurfaceVariant=Color(0xFF63584F),
@@ -211,7 +219,11 @@ internal fun Choice(label:String,value:String,values:List<String>,display:(Strin
     Text(label,style=MaterialTheme.typography.labelLarge)
     Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)){
         values.forEach{ v ->
-            FilterChip(selected=v==value,onClick={onPick(v)},label={Text(display(v))},shape=LunaShapes.small)
+            FilterChip(selected=v==value,onClick={onPick(v)},label={Text(display(v))},
+                shape=LunaShapes.small,colors=FilterChipDefaults.filterChipColors(
+                    selectedContainerColor=MaterialTheme.colorScheme.primaryContainer,
+                    selectedLabelColor=MaterialTheme.colorScheme.onPrimaryContainer
+                ))
         }
     }
 }
